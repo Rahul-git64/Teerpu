@@ -89,11 +89,17 @@ def label_pack(input_path, preds_path, blind_share, seed, out_path) -> None:
     pack = []
     for d in docs:
         blind = d["id"] in blind_ids or d["id"] not in preds
+        pred = preds.get(d["id"])
+        # Invalid model output means an empty form. That is not a random "blind" item (invalid output
+        # is likelier on hard judgments), so it is flagged separately and left out of the bias check.
+        failed = not blind and not pred.get("valid", True)
         pack.append({"id": d["id"], "court_hint": d.get("court"), "title": d.get("title"), "text": d["text"],
-                     "prefill": None if blind else preds[d["id"]]["prediction"],
-                     "prefill_source": None if blind else preds[d["id"]].get("system"), "blind": blind})
+                     "prefill": None if blind or failed else pred["prediction"],
+                     "prefill_source": None if blind or failed else pred.get("system"),
+                     "blind": blind, "prefill_failed": failed})
     write_jsonl(pack, out_path)
-    click.echo(f"{len(pack)} judgments ({sum(p['blind'] for p in pack)} blind) -> {out_path}")
+    click.echo(f"{len(pack)} judgments ({sum(p['blind'] for p in pack)} blind, "
+               f"{sum(p['prefill_failed'] for p in pack)} with invalid model output) -> {out_path}")
 
 
 @main.command()
@@ -112,9 +118,11 @@ def evaluate(gold_path, docs_path, out_dir, pred_files) -> None:
         name = results[0]["system"] if results else Path(path).stem
         reports[name] = score(gold, results)
         if any(g.get("blind") for g in gold):
+            # Judgments whose pre-fill failed are in neither group: they were not chosen at random.
             blind_split[name] = {
                 "blind": score(gold, results, subset=lambda g: g.get("blind"))["overall"],
-                "prefilled": score(gold, results, subset=lambda g: not g.get("blind"))["overall"],
+                "prefilled": score(gold, results,
+                                   subset=lambda g: not g.get("blind") and not g.get("prefill_failed"))["overall"],
             }
     out = Path(out_dir)
     out.mkdir(parents=True, exist_ok=True)

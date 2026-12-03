@@ -87,7 +87,9 @@
         <li><b>Judges / parties:</b> names only. Drop “Hon'ble”, “Sri”, “Justice”, addresses, “S/o…”, “rep. by…”. One per line. Appellants go under petitioners.</li>
         <li><b>Statutes:</b> every provision cited, one per line as <code>act | section</code>, e.g. <code>Code of Criminal Procedure, 1973 | 482</code>.</li>
         <li><b>Outcome:</b> an allowed bail petition is <i>bail_granted</i>; “disposed of” with directions is <i>disposed</i>; “dismissed as withdrawn” is <i>withdrawn</i>.</li>
-        <li><b>⚠ not found</b> means the value doesn't appear in the text as written. It may still be right (e.g. a cleaned-up name), but check it.</li>
+        <li><b>OCR errors:</b> write what the text clearly means (“STATE OI- TELANGANA” → <i>State of Telangana</i>). Leave out what you can't read and say so in Notes.</li>
+        <li><b>No placeholders:</b> if a party is only called “Respondent No. 2” or “2nd petitioner” and never named, leave it out.</li>
+        <li><b>⚠ not found</b> means the value's words (or a case number's digits) aren't in the judgment. Pre-filled answers sometimes invent or misspell names, so check every warning.</li>
         <li>Click a field to highlight where its value appears in the judgment.</li>
       </ul>
     </details>
@@ -175,25 +177,52 @@
   }
 
   // ---------- "not found in text" checks ----------
-  const squash = (s) => (s || "").toLowerCase().replace(/[\s.,]+/g, " ").trim();
-  function inText(value, text) { const v = squash(value); return !v || text.includes(v); }
+  // A value counts as found if a case number's digits are all in the text, or if at least 70% of a
+  // name's words (3+ letters, ignoring filler like "the", "rep", "by") are. This tolerates
+  // abbreviations ("Writ Petition" vs "W.P.") and light OCR noise, but still catches invented words.
+  const STOP = new Set(["the", "and", "rep", "its", "through", "his", "her", "for", "with", "others", "another", "sri", "smt", "shri", "by"]);
+  const words = (s) => (s || "").normalize("NFKC").toLowerCase().match(/[a-z0-9]+/g) || [];
+  let textWords = new Set(), textAlnum = "";
+  function indexText(text) { textWords = new Set(words(text)); textAlnum = text.toLowerCase().replace(/[^a-z0-9]/g, ""); }
+  function inText(field, value) {
+    if (field === "case_numbers") { const nums = value.match(/\d+/g) || []; return nums.length > 0 && nums.every(n => textAlnum.includes(n)); }
+    const ws = words(value).filter(w => w.length >= 3 && !STOP.has(w));
+    if (!ws.length) return true;
+    return ws.filter(w => textWords.has(w)).length / ws.length >= 0.7;
+  }
   function dateForms(iso) {
     const [y, m, d] = iso.split("-");
     const dd = String(+d), mm = String(+m);
     return [`${d}.${m}.${y}`, `${d}-${m}-${y}`, `${d}/${m}/${y}`, `${dd}.${mm}.${y}`, `${dd}-${mm}-${y}`, `${dd}/${mm}/${y}`];
   }
+  // OCR often turns the "/" in dates into a digit or a quote ("DATED:09/10/2023" -> "DATED:0911012023"),
+  // splits digits with spaces and reads 0 as O, so allow one junk character between day, month and year.
+  // Also accept dates written out ("6th November, 2015", "November 6, 2015").
+  const MONTHS = ["january","february","march","april","may","june","july","august","september","october","november","december"];
+  function dateInText(iso, text) {
+    const [y, m, d] = iso.split("-");
+    const fixed = text.replace(/(?<=\d)[Oo](?=\d)/g, "0");
+    const spaced = fixed.replace(/\s+/g, " "), compact = fixed.replace(/\s+/g, "");
+    const ds = [d, String(+d)], ms = [m, String(+m)];
+    const numeric = ds.some(dd => ms.some(mm =>
+      new RegExp(`(?<!\\d)${dd} ?[^\\d ]? ?${mm} ?[^\\d ]? ?${y}(?!\\d)`).test(spaced) ||
+      new RegExp(`(?<!\\d)${dd}.?${mm}.?${y}(?!\\d)`).test(compact)));
+    const mon = MONTHS[+m - 1];
+    const words = new RegExp(`(?<!\\d)${+d}(st|nd|rd|th)?( day of)? ${mon},? ${y}|${mon} ${+d}(st|nd|rd|th)?,? ${y}`, "i").test(spaced);
+    return numeric || words;
+  }
   function updateWarnings() {
     const item = pack[idx];
-    const text = squash(item.text), rawText = item.text;
+    const rawText = item.text;
     for (const f of LIST) {
-      const missing = lines("f_" + f).filter(v => !inText(v, text));
+      const missing = lines("f_" + f).filter(v => !inText(f, v));
       $("w_" + f).textContent = missing.length ? `⚠ ${missing.length} not found` : "";
     }
     const st = lines("f_statutes").map(l => l.split("|").pop().trim()).filter(Boolean)
       .filter(sec => !new RegExp("\\b" + sec.replace(/[()]/g, m => "\\" + m).replace(/\s+/g, "\\s*") + "(?![\\d])").test(rawText));
     $("w_statutes").textContent = st.length ? `⚠ ${st.length} section(s) not found` : "";
     const iso = $("f_decision_date").value;
-    $("w_decision_date").textContent = iso && !dateForms(iso).some(d => rawText.includes(d)) ? "⚠ not found" : "";
+    $("w_decision_date").textContent = iso && !dateInText(iso, rawText) ? "⚠ not found" : "";
     $("dateWords").textContent = iso ? "= " + new Date(iso + "T00:00:00").toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric" }) : "";
   }
 
@@ -235,11 +264,13 @@
   function show(i) {
     idx = Math.max(0, Math.min(pack.length - 1, i));
     const item = pack[idx], s = state[item.id] || {};
+    indexText(item.text);
     toForm(s.record || initialRecord(item), s.notes);
     render([]);
     $("textPane").scrollTop = 0;
     const b = $("statusBanner");
     if (s.checked) { b.className = "banner checked"; b.textContent = `✓ Checked. Judgment ${idx + 1} of ${pack.length} · ${item.id}`; }
+    else if (item.prefill_failed) { b.className = "banner blind"; b.textContent = `The model's answer for this judgment was invalid, so the form is empty. Fill every field from the judgment. (${idx + 1}/${pack.length} · ${item.id})`; }
     else if (item.blind) { b.className = "banner blind"; b.textContent = `Blind check: no pre-filled answer. Fill every field from the judgment. (${idx + 1}/${pack.length} · ${item.id})`; }
     else { b.className = "banner prefill"; b.textContent = `Pre-filled by ${item.prefill_source || "a model"}: verify every field against the judgment. (${idx + 1}/${pack.length} · ${item.id})`; }
     $("prevBtn").disabled = idx === 0;
@@ -276,7 +307,8 @@
     commit();
     const rows = pack.filter(p => (state[p.id] || {}).checked).map(p => {
       const s = state[p.id];
-      return JSON.stringify(Object.assign({ id: p.id }, s.record, { blind: !!p.blind, notes: s.notes || "", checked_at: s.checked_at }));
+      return JSON.stringify(Object.assign({ id: p.id }, s.record, { blind: !!p.blind, prefill_failed: !!p.prefill_failed,
+                                                                   notes: s.notes || "", checked_at: s.checked_at }));
     });
     if (!rows.length) { alert("Nothing checked yet."); return; }
     download("gold.jsonl", rows.join("\n") + "\n", "application/jsonl");

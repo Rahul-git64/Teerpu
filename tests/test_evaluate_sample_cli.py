@@ -92,7 +92,7 @@ def test_cli_extract_pack_evaluate(tmp_path):
     pack = tmp_path / "pack.jsonl"
     r = runner.invoke(main, ["label-pack", "--input", str(FIXTURES / "judgments.jsonl"), "--preds", str(preds),
                              "--blind", "0.5", "--out", str(pack)])
-    assert r.exit_code == 0 and "(2 blind)" in r.output
+    assert r.exit_code == 0 and "(2 blind, 0 with invalid model output)" in r.output
     items = [json.loads(l) for l in pack.read_text(encoding="utf-8").splitlines()]
     assert all((it["prefill"] is None) == it["blind"] for it in items)
     r = runner.invoke(main, ["evaluate", "--gold", str(FIXTURES / "gold.jsonl"), "--docs", str(FIXTURES / "judgments.jsonl"),
@@ -133,3 +133,20 @@ def test_courts_are_found_by_code_when_names_are_blank():
     recs = [{**_rec(i, court=""), "court_code": "36_29"} for i in range(3)] + [{**_rec(9, court=""), "court_code": "33_10"}]
     out = reservoir_by_court(recs, 5)
     assert len(out["Telangana HC"]) == 3 and set(out) == {"Telangana HC"}
+
+
+def test_label_pack_flags_invalid_model_output(tmp_path):
+    from conftest import FIXTURES
+
+    docs = FIXTURES / "judgments.jsonl"
+    preds = tmp_path / "preds.jsonl"
+    rows = [json.loads(l) for l in docs.read_text(encoding="utf-8").splitlines()]
+    preds.write_text("".join(json.dumps({"id": r["id"], "system": "llm:x", "valid": i != 0,
+                                         "prediction": {"judges": ["A"]}}) + "\n" for i, r in enumerate(rows)))
+    out = tmp_path / "pack.jsonl"
+    r = CliRunner().invoke(main, ["label-pack", "--input", str(docs), "--preds", str(preds), "--blind", "0", "--out", str(out)])
+    assert r.exit_code == 0 and "1 with invalid model output" in r.output
+    items = {json.loads(l)["id"]: json.loads(l) for l in out.read_text(encoding="utf-8").splitlines()}
+    first = items[rows[0]["id"]]
+    assert first["prefill"] is None and first["prefill_failed"] and not first["blind"]
+    assert all(not it["prefill_failed"] and it["prefill"] for k, it in items.items() if k != rows[0]["id"])
