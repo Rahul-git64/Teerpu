@@ -1,0 +1,27 @@
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "teerpu"
+version = "0.1.0"
+description = "Structured fields from Telangana and Andhra Pradesh High Court judgments: rules vs open LLMs, scored on hand-checked data"
+readme = "README.md"
+requires-python = ">=3.10"
+license = { text = "MIT" }
+authors = [{ name = "Rahul Nathani" }]
+dependencies = ["pydantic>=2.5", "click>=8.1"]
+
+[project.optional-dependencies]
+data = ["pyarrow>=14", "huggingface_hub>=0.23"]
+llm = ["transformers>=4.51", "torch>=2.1", "accelerate>=0.30"]
+dev = ["pytest>=8.0"]
+
+[project.scripts]
+teerpu = "teerpu.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

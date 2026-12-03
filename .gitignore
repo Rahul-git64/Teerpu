@@ -1,0 +1,15 @@
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+.pytest_cache/
+.ipynb_checkpoints/
+
+# Sampled judgments, label packs and hand-checked records contain names of real litigants from
+# public court records. Keep them out of the public repo; the scores in results/ are enough.
+data/*
+!data/.gitkeep
+labeling/*.jsonl
+labeling/*.json
+results/preds-*.jsonl
