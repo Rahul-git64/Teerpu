@@ -28,9 +28,16 @@ def sample(split, parquet_path, per_court, gold_size, min_year, seed, out_dir) -
     """Draw a random sample of Telangana + AP judgments and split off the hand-check pool."""
     from teerpu.sample import download_split, sample_judgments, split_pools
 
+    from teerpu.sample import EmptySampleError
+
     path = parquet_path or download_split(split)
     click.echo(f"reading {path}")
-    records = sample_judgments(path, per_court, seed=seed, min_year=min_year)
+    stats: dict = {}
+    try:
+        records = sample_judgments(path, per_court, seed=seed, min_year=min_year, stats=stats)
+    except EmptySampleError as exc:
+        raise click.ClickException(str(exc))
+    click.echo(f"filter counts: {stats}")
     pools = split_pools(records, gold_size)
     out = Path(out_dir)
     for name, recs in pools.items():
@@ -56,6 +63,8 @@ def extract(system, input_path, out_path, model, budget, limit) -> None:
     from teerpu.llm import DEFAULT_MODEL, HFGenerator, LLMExtractor, RulesAsExtractor, run
 
     docs = read_jsonl(input_path)[:limit]
+    if not docs:
+        raise click.ClickException(f"{input_path} has no judgments; check the output of `teerpu sample`")
     extractor = RulesAsExtractor() if system == "rules" else LLMExtractor(HFGenerator(model or DEFAULT_MODEL),
                                                                            budget_chars=budget)
     results = run(docs, extractor, progress=lambda i, n: click.echo(f"\r{i}/{n}", nl=(i == n)))

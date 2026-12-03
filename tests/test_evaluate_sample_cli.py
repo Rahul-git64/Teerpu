@@ -100,3 +100,22 @@ def test_cli_extract_pack_evaluate(tmp_path):
     assert r.exit_code == 0, r.output
     assert "**1.000**" in r.output and "decision_date: agrees in 3/4" in r.output
     assert json.loads((tmp_path / "res" / "report.json").read_text())["systems"]["rules"]["overall"] == 1.0
+
+
+def test_empty_sample_explains_itself(tmp_path, monkeypatch):
+    import pytest
+
+    from teerpu import sample as smp
+
+    monkeypatch.setattr(smp, "iter_parquet", lambda path: iter([_rec(1, "Madras High Court"), _rec(2, year=2001)]))
+    stats = {}
+    with pytest.raises(smp.EmptySampleError, match="other_court"):
+        smp.sample_judgments("x.parquet", 5, min_year=2015, stats=stats)
+    assert stats == {"rows_read": 2, "other_court": 1, "before_min_year": 1}
+
+
+def test_extract_refuses_empty_input(tmp_path):
+    empty = tmp_path / "empty.jsonl"
+    empty.write_text("")
+    r = CliRunner().invoke(main, ["extract", "--system", "rules", "--input", str(empty), "--out", str(tmp_path / "o.jsonl")])
+    assert r.exit_code != 0 and "has no judgments" in r.output

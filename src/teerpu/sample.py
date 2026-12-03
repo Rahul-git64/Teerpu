@@ -44,22 +44,36 @@ def latin_share(text: str, probe_chars: int = 5000) -> float:
 
 def reservoir_by_court(records: Iterable[Dict], n_per_court: int, seed: int = 13, min_chars: int = 2000,
                        max_chars: int = 150_000, min_year: Optional[int] = None,
-                       min_latin: float = 0.8) -> Dict[str, List[Dict]]:
-    """Uniform random sample of n_per_court eligible judgments per court, in one pass."""
+                       min_latin: float = 0.8, stats: Optional[Dict[str, int]] = None) -> Dict[str, List[Dict]]:
+    """Uniform random sample of n_per_court eligible judgments per court, in one pass.
+
+    `stats`, if given, counts why records were skipped, so an empty sample can be explained.
+    """
     rng = random.Random(seed)
     seen: Dict[str, int] = {}
     keep: Dict[str, List[Dict]] = {}
+    stats = stats if stats is not None else {}
+
+    def skip(reason: str) -> None:
+        stats[reason] = stats.get(reason, 0) + 1
+
     for rec in records:
+        stats["rows_read"] = stats.get("rows_read", 0) + 1
         court = court_label(rec.get("court_name"))
         if court is None:
+            skip("other_court")
             continue
         length = rec.get("text_length") or len(rec.get("full_text") or "")
         if not (min_chars <= length <= max_chars):
+            skip("length_out_of_range")
             continue
         if min_year is not None and (rec.get("year") or 0) < min_year:
+            skip("before_min_year")
             continue
         if latin_share(rec.get("full_text") or "") < min_latin:  # skip non-English judgments
+            skip("not_english")
             continue
+        stats["eligible"] = stats.get("eligible", 0) + 1
         i = seen.get(court, 0)
         seen[court] = i + 1
         bucket = keep.setdefault(court, [])
@@ -102,8 +116,16 @@ def iter_parquet(path: str, batch_size: int = 2000) -> Iterator[Dict]:
         yield from batch.to_pylist()
 
 
-def sample_judgments(path: str, n_per_court: int, seed: int = 13, **filters) -> List[Dict]:
-    sample = reservoir_by_court(iter_parquet(path), n_per_court, seed=seed, **filters)
+class EmptySampleError(RuntimeError):
+    pass
+
+
+def sample_judgments(path: str, n_per_court: int, seed: int = 13, stats: Optional[Dict[str, int]] = None,
+                     **filters) -> List[Dict]:
+    stats = stats if stats is not None else {}
+    sample = reservoir_by_court(iter_parquet(path), n_per_court, seed=seed, stats=stats, **filters)
+    if not any(sample.values()):
+        raise EmptySampleError(f"no eligible judgments found; filter counts: {stats}")
     out = [to_record(r, court) for court, recs in sorted(sample.items()) for r in recs]
     random.Random(seed).shuffle(out)  # interleave courts
     return out
