@@ -1,0 +1,341 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Teerpu – judgment checking tool</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+  :root { --bg:#f7f7f5; --panel:#fff; --ink:#1f2328; --muted:#6b7280; --line:#e5e7eb; --accent:#1d4ed8;
+          --ok:#15803d; --warn:#b45309; --mark:#fde68a; --blind:#ede9fe; }
+  * { box-sizing: border-box; }
+  body { margin:0; font:14px/1.45 system-ui,-apple-system,"Segoe UI",sans-serif; color:var(--ink); background:var(--bg); }
+  header { display:flex; gap:10px; align-items:center; padding:8px 14px; background:var(--panel); border-bottom:1px solid var(--line); flex-wrap:wrap; }
+  header h1 { font-size:15px; margin:0 8px 0 0; }
+  button, select, input, textarea { font:inherit; }
+  button { border:1px solid var(--line); background:#fff; border-radius:6px; padding:5px 10px; cursor:pointer; }
+  button:hover { border-color:#9ca3af; }
+  button.primary { background:var(--accent); color:#fff; border-color:var(--accent); }
+  button:disabled { opacity:.45; cursor:default; }
+  .progress { color:var(--muted); }
+  .bar { width:140px; height:6px; background:var(--line); border-radius:4px; overflow:hidden; display:inline-block; vertical-align:middle; }
+  .bar > i { display:block; height:100%; background:var(--ok); width:0; }
+  main { display:grid; grid-template-columns: minmax(0,1.25fr) minmax(360px,1fr); height:calc(100vh - 50px); }
+  #textPane { overflow:auto; padding:14px 18px; border-right:1px solid var(--line); background:var(--panel); }
+  #judgment { white-space:pre-wrap; font:13px/1.55 ui-monospace,SFMono-Regular,Consolas,monospace; }
+  #judgment mark { background:var(--mark); border-radius:2px; }
+  #formPane { overflow:auto; padding:12px 16px 40px; }
+  .field { margin-bottom:10px; }
+  .field label { display:flex; justify-content:space-between; font-weight:600; font-size:12.5px; margin-bottom:3px; }
+  .field label small { font-weight:400; color:var(--muted); }
+  .field input, .field textarea, .field select { width:100%; border:1px solid var(--line); border-radius:6px; padding:5px 7px; background:#fff; }
+  .field textarea { min-height:52px; resize:vertical; }
+  .warn { color:var(--warn); font-weight:500; font-size:12px; }
+  .banner { padding:7px 10px; border-radius:6px; margin-bottom:10px; font-size:13px; }
+  .banner.blind { background:var(--blind); }
+  .banner.checked { background:#dcfce7; }
+  .banner.prefill { background:#eff6ff; }
+  .row { display:flex; gap:8px; }
+  .row > .field { flex:1; }
+  details { background:var(--panel); border:1px solid var(--line); border-radius:6px; padding:6px 10px; margin-bottom:10px; }
+  details summary { cursor:pointer; font-weight:600; }
+  details ul { margin:6px 0 2px 18px; padding:0; }
+  #empty { padding:40px; text-align:center; color:var(--muted); }
+  #empty .drop { border:2px dashed #cbd5e1; border-radius:10px; padding:40px; margin:20px auto; max-width:520px; background:#fff; }
+  .kbd { font:11px ui-monospace,monospace; border:1px solid var(--line); border-bottom-width:2px; border-radius:4px; padding:0 4px; }
+  .hidden { display:none !important; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Teerpu checking tool</h1>
+  <button id="prevBtn" title="Previous (Alt+←)">◀ Prev</button>
+  <select id="jump" aria-label="Jump to judgment"></select>
+  <button id="nextBtn" title="Next (Alt+→)">Next ▶</button>
+  <button id="checkBtn" class="primary" title="Ctrl+Enter">✓ Mark checked &amp; next</button>
+  <span class="progress"><span class="bar"><i id="barFill"></i></span> <span id="progressText">0 / 0 checked</span></span>
+  <span style="flex:1"></span>
+  <button id="exportBtn" title="Download the checked judgments as JSONL">Export gold</button>
+  <button id="backupBtn" title="Download all progress, including unchecked edits">Backup</button>
+  <label><button id="restoreBtn" type="button">Restore</button><input id="restoreInput" type="file" accept=".json" class="hidden"></label>
+  <label><button id="loadBtn" type="button">Load pack</button><input id="packInput" type="file" accept=".jsonl,.json" class="hidden"></label>
+</header>
+
+<div id="empty">
+  <div class="drop" id="dropZone">
+    <p><b>Load a label pack</b> (<code>label_pack.jsonl</code> from <code>teerpu label-pack</code>)</p>
+    <p>Drop the file here, or use <b>Load pack</b> above.</p>
+    <p style="font-size:12px">Everything stays in this browser. Progress is saved automatically; use <b>Backup</b> now and then.</p>
+  </div>
+</div>
+
+<main id="app" class="hidden">
+  <section id="textPane">
+    <div class="row" style="margin-bottom:8px">
+      <input id="search" placeholder="Find in judgment…" style="flex:1;border:1px solid var(--line);border-radius:6px;padding:5px 7px">
+      <span id="searchCount" class="progress" style="align-self:center"></span>
+    </div>
+    <div id="judgment"></div>
+  </section>
+
+  <section id="formPane">
+    <div id="statusBanner" class="banner"></div>
+    <details>
+      <summary>Guidelines</summary>
+      <ul>
+        <li><b>Case numbers:</b> only the case(s) decided here. Not lower-court cases (C.C., O.S.), crime numbers, or the order being appealed. One per line.</li>
+        <li><b>Decision date:</b> when this judgment was pronounced (day-month-year in the text).</li>
+        <li><b>Judges / parties:</b> names only. Drop “Hon'ble”, “Sri”, “Justice”, addresses, “S/o…”, “rep. by…”. One per line. Appellants go under petitioners.</li>
+        <li><b>Statutes:</b> every provision cited, one per line as <code>act | section</code>, e.g. <code>Code of Criminal Procedure, 1973 | 482</code>.</li>
+        <li><b>Outcome:</b> an allowed bail petition is <i>bail_granted</i>; “disposed of” with directions is <i>disposed</i>; “dismissed as withdrawn” is <i>withdrawn</i>.</li>
+        <li><b>⚠ not found</b> means the value doesn't appear in the text as written. It may still be right (e.g. a cleaned-up name), but check it.</li>
+        <li>Click a field to highlight where its value appears in the judgment.</li>
+      </ul>
+    </details>
+
+    <div class="row">
+      <div class="field"><label>Court</label>
+        <select id="f_court"><option value=""></option><option>Telangana HC</option><option>Andhra Pradesh HC</option></select></div>
+      <div class="field"><label>Case type <small>WP, WA, CRLP…</small></label><input id="f_case_type"></div>
+      <div class="field"><label>Decision date <span class="warn" id="w_decision_date"></span></label><input id="f_decision_date" type="date"><small id="dateWords" class="progress" style="font-size:11.5px"></small></div>
+    </div>
+    <div class="field"><label>Case numbers <small>one per line</small> <span class="warn" id="w_case_numbers"></span></label><textarea id="f_case_numbers"></textarea></div>
+    <div class="field"><label>Judges <small>one per line</small> <span class="warn" id="w_judges"></span></label><textarea id="f_judges"></textarea></div>
+    <div class="row">
+      <div class="field"><label>Petitioners <small>one per line</small> <span class="warn" id="w_petitioners"></span></label><textarea id="f_petitioners"></textarea></div>
+      <div class="field"><label>Respondents <small>one per line</small> <span class="warn" id="w_respondents"></span></label><textarea id="f_respondents"></textarea></div>
+    </div>
+    <div class="field"><label>Statutes <small>act | section, one per line</small> <span class="warn" id="w_statutes"></span></label><textarea id="f_statutes" style="min-height:80px"></textarea></div>
+    <div class="row">
+      <div class="field"><label>Outcome</label>
+        <select id="f_outcome"><option value=""></option>
+          <option>allowed</option><option>partly_allowed</option><option>dismissed</option><option>disposed</option>
+          <option>bail_granted</option><option>bail_rejected</option><option>withdrawn</option><option>remanded</option><option>other</option>
+        </select></div>
+    </div>
+    <div class="field"><label>Relief summary <small>one sentence</small></label><textarea id="f_relief_summary"></textarea></div>
+    <div class="field"><label>Notes <small>anything odd: unreadable OCR, wrong court, not a judgment…</small></label><textarea id="f_notes"></textarea></div>
+    <div class="row" style="gap:6px">
+      <button id="resetBtn" type="button">Reset to pre-fill</button>
+      <span class="progress" style="align-self:center;font-size:12px"><span class="kbd">Ctrl</span>+<span class="kbd">Enter</span> check &amp; next · <span class="kbd">Alt</span>+<span class="kbd">←/→</span> move</span>
+    </div>
+  </section>
+</main>
+
+<script>
+(() => {
+  "use strict";
+  const LIST = ["case_numbers", "judges", "petitioners", "respondents"];
+  const SCALAR = ["court", "case_type", "decision_date", "outcome", "relief_summary"];
+  const $ = (id) => document.getElementById(id);
+  let pack = [], state = {}, idx = 0, storeKey = null;
+
+  // ---------- storage (per-viewer convenience only; Backup is the real safety net) ----------
+  function save() {
+    if (!storeKey) return;
+    try { localStorage.setItem(storeKey, JSON.stringify({ idx, state })); } catch (e) { /* storage unavailable */ }
+  }
+  function loadSaved() {
+    try { const raw = localStorage.getItem(storeKey); return raw ? JSON.parse(raw) : null; } catch (e) { return null; }
+  }
+
+  // ---------- record <-> form ----------
+  function blankRecord() {
+    return { court: null, case_numbers: [], case_type: null, decision_date: null, judges: [], petitioners: [],
+             respondents: [], statutes: [], outcome: null, relief_summary: null };
+  }
+  function initialRecord(item) {
+    const r = Object.assign(blankRecord(), item.prefill || {});
+    if (!r.court && item.blind) r.court = null;
+    return r;
+  }
+  function toForm(rec, notes) {
+    $("f_court").value = rec.court || "";
+    $("f_case_type").value = rec.case_type || "";
+    $("f_decision_date").value = rec.decision_date || "";
+    $("f_outcome").value = rec.outcome || "";
+    $("f_relief_summary").value = rec.relief_summary || "";
+    for (const f of LIST) $("f_" + f).value = (rec[f] || []).join("\n");
+    $("f_statutes").value = (rec.statutes || []).map(s => `${s.act || ""} | ${s.section || ""}`).join("\n");
+    $("f_notes").value = notes || "";
+  }
+  function lines(id) { return $(id).value.split("\n").map(s => s.trim()).filter(Boolean); }
+  function fromForm() {
+    const rec = blankRecord();
+    rec.court = $("f_court").value || null;
+    rec.case_type = $("f_case_type").value.trim() || null;
+    rec.decision_date = $("f_decision_date").value || null;
+    rec.outcome = $("f_outcome").value || null;
+    rec.relief_summary = $("f_relief_summary").value.trim() || null;
+    for (const f of LIST) rec[f] = lines("f_" + f);
+    rec.statutes = lines("f_statutes").map(l => {
+      const i = l.lastIndexOf("|");
+      return i < 0 ? { act: l, section: "" } : { act: l.slice(0, i).trim(), section: l.slice(i + 1).trim() };
+    });
+    return rec;
+  }
+
+  // ---------- "not found in text" checks ----------
+  const squash = (s) => (s || "").toLowerCase().replace(/[\s.,]+/g, " ").trim();
+  function inText(value, text) { const v = squash(value); return !v || text.includes(v); }
+  function dateForms(iso) {
+    const [y, m, d] = iso.split("-");
+    const dd = String(+d), mm = String(+m);
+    return [`${d}.${m}.${y}`, `${d}-${m}-${y}`, `${d}/${m}/${y}`, `${dd}.${mm}.${y}`, `${dd}-${mm}-${y}`, `${dd}/${mm}/${y}`];
+  }
+  function updateWarnings() {
+    const item = pack[idx];
+    const text = squash(item.text), rawText = item.text;
+    for (const f of LIST) {
+      const missing = lines("f_" + f).filter(v => !inText(v, text));
+      $("w_" + f).textContent = missing.length ? `⚠ ${missing.length} not found` : "";
+    }
+    const st = lines("f_statutes").map(l => l.split("|").pop().trim()).filter(Boolean)
+      .filter(sec => !new RegExp("\\b" + sec.replace(/[()]/g, m => "\\" + m).replace(/\s+/g, "\\s*") + "(?![\\d])").test(rawText));
+    $("w_statutes").textContent = st.length ? `⚠ ${st.length} section(s) not found` : "";
+    const iso = $("f_decision_date").value;
+    $("w_decision_date").textContent = iso && !dateForms(iso).some(d => rawText.includes(d)) ? "⚠ not found" : "";
+    $("dateWords").textContent = iso ? "= " + new Date(iso + "T00:00:00").toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric" }) : "";
+  }
+
+  // ---------- highlighting ----------
+  function escapeHtml(s) { return s.replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c])); }
+  function escapeRe(s) { return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"); }
+  function render(terms) {
+    const text = pack[idx].text;
+    terms = (terms || []).map(t => t.trim()).filter(t => t.length >= 2);
+    if (!terms.length) { $("judgment").textContent = text; return 0; }
+    const re = new RegExp(terms.map(t => escapeRe(t).replace(/\s+/g, "\\s+")).join("|"), "gi");
+    let out = "", last = 0, n = 0, m;
+    while ((m = re.exec(text)) !== null) {
+      if (m[0] === "") { re.lastIndex++; continue; }
+      out += escapeHtml(text.slice(last, m.index)) + "<mark>" + escapeHtml(m[0]) + "</mark>";
+      last = m.index + m[0].length; n++;
+    }
+    $("judgment").innerHTML = out + escapeHtml(text.slice(last));
+    const first = $("judgment").querySelector("mark");
+    if (first) first.scrollIntoView({ block: "center" });
+    return n;
+  }
+  function termsFor(el) {
+    const id = el.id.replace(/^f_/, "");
+    if (id === "decision_date") return el.value ? dateForms(el.value) : [];
+    if (id === "statutes") return lines("f_statutes").map(l => l.split("|").pop().trim()).filter(Boolean)
+      .map(s => "Section " + s).concat(lines("f_statutes").map(l => l.split("|").pop().trim()));
+    if (el.tagName === "TEXTAREA") return lines(el.id);
+    return el.value ? [el.value] : [];
+  }
+
+  // ---------- navigation ----------
+  function commit() {
+    if (!pack.length) return;
+    const id = pack[idx].id;
+    state[id] = Object.assign(state[id] || {}, { record: fromForm(), notes: $("f_notes").value });
+    save();
+  }
+  function show(i) {
+    idx = Math.max(0, Math.min(pack.length - 1, i));
+    const item = pack[idx], s = state[item.id] || {};
+    toForm(s.record || initialRecord(item), s.notes);
+    render([]);
+    $("textPane").scrollTop = 0;
+    const b = $("statusBanner");
+    if (s.checked) { b.className = "banner checked"; b.textContent = `✓ Checked. Judgment ${idx + 1} of ${pack.length} · ${item.id}`; }
+    else if (item.blind) { b.className = "banner blind"; b.textContent = `Blind check: no pre-filled answer. Fill every field from the judgment. (${idx + 1}/${pack.length} · ${item.id})`; }
+    else { b.className = "banner prefill"; b.textContent = `Pre-filled by ${item.prefill_source || "a model"}: verify every field against the judgment. (${idx + 1}/${pack.length} · ${item.id})`; }
+    $("prevBtn").disabled = idx === 0;
+    $("nextBtn").disabled = idx === pack.length - 1;
+    $("jump").value = String(idx);
+    updateWarnings();
+    save();
+  }
+  function refreshProgress() {
+    const done = pack.filter(p => (state[p.id] || {}).checked).length;
+    $("progressText").textContent = `${done} / ${pack.length} checked`;
+    $("barFill").style.width = pack.length ? (100 * done / pack.length) + "%" : "0";
+    $("jump").innerHTML = pack.map((p, i) => `<option value="${i}">${(state[p.id] || {}).checked ? "✓" : "·"} ${i + 1}. ${escapeHtml(p.title || p.id)}</option>`).join("");
+    $("jump").value = String(idx);
+  }
+  function markChecked() {
+    commit();
+    const id = pack[idx].id;
+    state[id].checked = true;
+    state[id].checked_at = new Date().toISOString();
+    save(); refreshProgress();
+    const next = pack.findIndex((p, i) => i > idx && !(state[p.id] || {}).checked);
+    show(next >= 0 ? next : idx);
+  }
+
+  // ---------- files ----------
+  function download(name, content, type) {
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(new Blob([content], { type }));
+    a.download = name; document.body.appendChild(a); a.click();
+    setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
+  }
+  function exportGold() {
+    commit();
+    const rows = pack.filter(p => (state[p.id] || {}).checked).map(p => {
+      const s = state[p.id];
+      return JSON.stringify(Object.assign({ id: p.id }, s.record, { blind: !!p.blind, notes: s.notes || "", checked_at: s.checked_at }));
+    });
+    if (!rows.length) { alert("Nothing checked yet."); return; }
+    download("gold.jsonl", rows.join("\n") + "\n", "application/jsonl");
+  }
+  function parsePack(text) {
+    const items = text.split("\n").map(l => l.trim()).filter(Boolean).map(l => JSON.parse(l));
+    if (!items.length || !items.every(it => it.id && typeof it.text === "string")) throw new Error("not a label pack (each line needs id and text)");
+    return items;
+  }
+  function startWith(items, name) {
+    pack = items;
+    storeKey = "teerpu:" + items.length + ":" + items[0].id + ":" + items[items.length - 1].id;
+    const saved = loadSaved();
+    state = (saved && saved.state) || {};
+    $("empty").classList.add("hidden"); $("app").classList.remove("hidden");
+    refreshProgress();
+    show(saved ? saved.idx || 0 : 0);
+    document.title = `Teerpu – ${name}`;
+  }
+  function readFile(file, cb) {
+    const r = new FileReader();
+    r.onload = () => { try { cb(String(r.result)); } catch (e) { alert("Could not read " + file.name + ": " + e.message); } };
+    r.readAsText(file, "utf-8");
+  }
+
+  // ---------- wiring ----------
+  $("loadBtn").onclick = () => $("packInput").click();
+  $("packInput").onchange = (e) => { const f = e.target.files[0]; if (f) readFile(f, t => startWith(parsePack(t), f.name)); };
+  $("restoreBtn").onclick = () => $("restoreInput").click();
+  $("restoreInput").onchange = (e) => {
+    const f = e.target.files[0]; if (!f) return;
+    readFile(f, t => { const b = JSON.parse(t); if (!pack.length) { alert("Load the pack first."); return; }
+      state = b.state || {}; save(); refreshProgress(); show(b.idx || 0); });
+  };
+  $("backupBtn").onclick = () => { commit(); download("teerpu_backup.json", JSON.stringify({ idx, state }), "application/json"); };
+  $("exportBtn").onclick = exportGold;
+  $("prevBtn").onclick = () => { commit(); show(idx - 1); };
+  $("nextBtn").onclick = () => { commit(); show(idx + 1); };
+  $("jump").onchange = (e) => { commit(); show(+e.target.value); };
+  $("checkBtn").onclick = markChecked;
+  $("resetBtn").onclick = () => { toForm(initialRecord(pack[idx]), $("f_notes").value); updateWarnings(); commit(); };
+  $("search").oninput = (e) => { const n = render(e.target.value ? [e.target.value] : []); $("searchCount").textContent = e.target.value ? `${n} found` : ""; };
+  document.querySelectorAll("#formPane input, #formPane textarea, #formPane select").forEach(el => {
+    el.addEventListener("focus", () => render(termsFor(el)));
+    el.addEventListener("input", () => { updateWarnings(); commit(); });
+    el.addEventListener("change", () => { commit(); });
+  });
+  document.addEventListener("keydown", (e) => {
+    if (!pack.length) return;
+    if ((e.ctrlKey || e.metaKey) && e.key === "Enter") { e.preventDefault(); markChecked(); }
+    else if (e.altKey && e.key === "ArrowRight") { e.preventDefault(); commit(); show(idx + 1); }
+    else if (e.altKey && e.key === "ArrowLeft") { e.preventDefault(); commit(); show(idx - 1); }
+  });
+  const dz = $("dropZone");
+  ["dragover", "dragenter"].forEach(ev => dz.addEventListener(ev, e => { e.preventDefault(); dz.style.borderColor = "#1d4ed8"; }));
+  dz.addEventListener("dragleave", () => { dz.style.borderColor = ""; });
+  dz.addEventListener("drop", e => { e.preventDefault(); const f = e.dataTransfer.files[0]; if (f) readFile(f, t => startWith(parsePack(t), f.name)); });
+  window.addEventListener("beforeunload", commit);
+})();
+</script>
+</body>
+</html>
