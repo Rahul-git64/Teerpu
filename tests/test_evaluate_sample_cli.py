@@ -119,3 +119,17 @@ def test_extract_refuses_empty_input(tmp_path):
     empty.write_text("")
     r = CliRunner().invoke(main, ["extract", "--system", "rules", "--input", str(empty), "--out", str(tmp_path / "o.jsonl")])
     assert r.exit_code != 0 and "has no judgments" in r.output
+
+
+def test_courts_are_found_by_code_when_names_are_blank():
+    from teerpu.sample import court_label
+
+    # The parquet mirror leaves court_name empty on every row; only court_code identifies the court.
+    assert court_label("", "36_29") == "Telangana HC"
+    assert court_label("", "28_2") == "Andhra Pradesh HC"
+    assert court_label(None, "36~29") == "Telangana HC"
+    assert court_label("", "33_10") is None
+    assert court_label("High Court for State of Telangana", None) == "Telangana HC"
+    recs = [{**_rec(i, court=""), "court_code": "36_29"} for i in range(3)] + [{**_rec(9, court=""), "court_code": "33_10"}]
+    out = reservoir_by_court(recs, 5)
+    assert len(out["Telangana HC"]) == 3 and set(out) == {"Telangana HC"}

@@ -20,14 +20,22 @@ from teerpu.clean import clean_text
 REPO_ID = "overthelex/indian-court-decisions"
 PARQUET_REVISION = "refs/convert/parquet"
 SPLIT_FILE = "high_courts/{split}/0000.parquet"
-COLUMNS = ["cnr", "court_name", "title", "judge", "year", "decision_date", "case_type",
+COLUMNS = ["cnr", "court_code", "court_name", "title", "judge", "year", "decision_date", "case_type",
            "disposal_nature", "disposal_nature_normalized", "text_length", "full_text"]
 
 _LATIN = re.compile(r"[A-Za-z]")
 _LETTER = re.compile(r"[^\W\d_]")
 
 
-def court_label(court_name: Optional[str]) -> Optional[str]:
+# eCourts court codes (state code _ court code). In the parquet mirror `court_name` is blank
+# for every row, so the code is what identifies the court.
+COURT_CODES = {"36_29": "Telangana HC", "28_2": "Andhra Pradesh HC"}
+
+
+def court_label(court_name: Optional[str], court_code: Optional[str] = None) -> Optional[str]:
+    code = (court_code or "").strip().replace("~", "_")
+    if code in COURT_CODES:
+        return COURT_CODES[code]
     name = (court_name or "").lower()
     if "telangana" in name:
         return "Telangana HC"
@@ -59,7 +67,7 @@ def reservoir_by_court(records: Iterable[Dict], n_per_court: int, seed: int = 13
 
     for rec in records:
         stats["rows_read"] = stats.get("rows_read", 0) + 1
-        court = court_label(rec.get("court_name"))
+        court = court_label(rec.get("court_name"), rec.get("court_code"))
         if court is None:
             skip("other_court")
             continue
@@ -91,7 +99,8 @@ def to_record(rec: Dict, court: str) -> Dict:
     return {
         "id": rec.get("cnr"),
         "court": court,
-        "court_name": rec.get("court_name"),
+        "court_name": rec.get("court_name") or None,
+        "court_code": rec.get("court_code"),
         "title": rec.get("title"),
         "year": rec.get("year"),
         "meta": {k: rec.get(k) for k in ("judge", "decision_date", "case_type", "disposal_nature",

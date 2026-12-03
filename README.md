@@ -90,6 +90,7 @@ browser, load the label pack, and check each judgment against a form.
 |---|---|---|
 | Which judgments? | Random sample with a fixed seed, per court, English only, 2015 onwards | A reproducible sample anyone can redraw; equal numbers per court so neither dominates |
 | 2.5 GB source file | Stream it in batches with reservoir sampling | Memory stays small however big the file is |
+| `court_name` is blank in every row of the mirror (all 1,457,934 in the test split) | Identify courts by eCourts code: `36_29` Telangana (88,401 judgments), `28_2` Andhra Pradesh (26,050) | Found on the first real run, when filtering by name matched nothing; the sampler now reports why rows are skipped and stops on an empty sample |
 | OCR noise ("IN IN THE HIGH COURT", page numbers, broken words) | Cleaning before anything else | Both systems see the same clean text |
 | Judgments longer than the model's input budget | Keep the first 60% and last 40% of a 24,000-character window | Parties, bench, case numbers and date are at the top; the final order is at the end. Statutes cited only in the middle can be missed, and the statute scores show it |
 | A model to run on a free GPU | Qwen3-4B-Instruct-2507, greedy decoding | Small enough for a T4 without quantisation; greedy output is deterministic |
